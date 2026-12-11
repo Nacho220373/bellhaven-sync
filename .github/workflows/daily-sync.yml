@@ -1,0 +1,57 @@
+name: Bellhaven Daily CRM Reconciliation
+
+on:
+  schedule:
+    # Runs daily at 11:00 UTC (06:00 AM Eastern)
+    - cron: "0 11 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: bellhaven-daily-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      # Persists the local SQLite decision/proposal state across daily CI runs so
+      # approved or rejected proposals are never re-proposed.
+      # Production deployments should mount a persistent volume or use Postgres.
+      - name: Restore reconciliation state cache
+        uses: actions/cache@v4
+        with:
+          path: data/bellhaven_sync.db
+          key: bellhaven-state-${{ github.run_id }}
+          restore-keys: |
+            bellhaven-state-
+
+      - name: Run read-only reconciliation (safe re-run)
+        env:
+          BELLHAVEN_API_TOKEN: ${{ secrets.BELLHAVEN_API_TOKEN }}
+        run: |
+          if [ -z "$BELLHAVEN_API_TOKEN" ]; then
+            echo "BELLHAVEN_API_TOKEN secret is not configured; skipping live CRM fetch."
+            exit 0
+          fi
+          python -m bellhaven_sync.cli reconcile
+          {
+            echo "## Bellhaven Daily Reconciliation Summary"
+            echo '```'
+            python -m bellhaven_sync.cli queue --status all
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
