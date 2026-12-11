@@ -21,3 +21,10 @@ node_modules/
 .DS_Store
 Thumbs.db
 *.log
+
+# Local exploration exports
+exploration/
+*.xlsx
+
+# Runtime data & local state
+data/
