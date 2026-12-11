@@ -83,6 +83,66 @@ class CRMAccount:
 
 
 @dataclass(frozen=True)
+class CleanMatch:
+    """A website location already accurately represented in the CRM."""
+
+    website_slug: str
+    website_name: str
+    account_id: str
+    account_name: str
+    match_signals: tuple[str, ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        """Convert to a JSON-serializable dictionary."""
+        data = asdict(self)
+        data["match_signals"] = list(self.match_signals)
+        return data
+
+
+@dataclass(frozen=True)
+class ProposalDraft:
+    """A proposed CRM reconciliation action awaiting human review."""
+
+    dedupe_key: str
+    proposal_type: str
+    confidence: str
+    title: str
+    summary: str
+    target_account_id: str
+    related_account_id: str
+    website_slug: str
+    proposed_action: dict[str, Any]
+    evidence: dict[str, Any]
+
+    def to_dict(self) -> dict[str, Any]:
+        """Convert to a JSON-serializable dictionary."""
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class ReconciliationResult:
+    """Full output of a reconciliation pass across website and CRM data."""
+
+    bellhaven_parent_id: str
+    website_count: int
+    crm_accounts_count: int
+    crm_contacts_count: int
+    clean_matches: tuple[CleanMatch, ...]
+    proposals: tuple[ProposalDraft, ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        """Convert to a JSON-serializable dictionary."""
+        return {
+            "bellhaven_parent_id": self.bellhaven_parent_id,
+            "website_count": self.website_count,
+            "crm_accounts_count": self.crm_accounts_count,
+            "crm_contacts_count": self.crm_contacts_count,
+            "clean_matches": [m.to_dict() for m in self.clean_matches],
+            "proposals": [p.to_dict() for p in self.proposals],
+        }
+
+
+@dataclass(frozen=True)
 class CRMContact:
     """A contact record from the Meridian CRM `/contacts` endpoint."""
 
@@ -114,3 +174,63 @@ class CRMContact:
     def to_dict(self) -> dict[str, Any]:
         """Convert to a JSON-serializable dictionary."""
         return asdict(self)
+
+
+@dataclass(frozen=True)
+class CleanMatch:
+    """A website location already accurately represented in the CRM."""
+
+    website_slug: str
+    website_name: str
+    account_id: str
+    account_name: str
+    match_signals: tuple[str, ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        """Convert to a JSON-serializable dictionary."""
+        data = asdict(self)
+        data["match_signals"] = list(self.match_signals)
+        return data
+
+
+@dataclass(frozen=True)
+class ProposalDraft:
+    """A proposed CRM reconciliation action awaiting human review."""
+
+    dedupe_key: str
+    proposal_type: str
+    confidence: str
+    title: str
+    summary: str
+    target_account_id: str
+    related_account_id: str
+    website_slug: str
+    proposed_action: dict[str, Any]
+    evidence: dict[str, Any]
+
+    def to_dict(self) -> dict[str, Any]:
+        """Convert to a JSON-serializable dictionary."""
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class ReconciliationResult:
+    """Full output of a reconciliation pass across website and CRM data."""
+
+    bellhaven_parent_id: str
+    website_count: int
+    crm_accounts_count: int
+    crm_contacts_count: int
+    clean_matches: tuple[CleanMatch, ...]
+    proposals: tuple[ProposalDraft, ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        """Convert to a JSON-serializable dictionary."""
+        return {
+            "bellhaven_parent_id": self.bellhaven_parent_id,
+            "website_count": self.website_count,
+            "crm_accounts_count": self.crm_accounts_count,
+            "crm_contacts_count": self.crm_contacts_count,
+            "clean_matches": [m.to_dict() for m in self.clean_matches],
+            "proposals": [p.to_dict() for p in self.proposals],
+        }

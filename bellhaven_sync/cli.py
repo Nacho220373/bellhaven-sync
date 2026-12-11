@@ -1,4 +1,4 @@
-"""Command-line entrypoint for Step 1 read-only scraping and CRM snapshots."""
+"""Command-line entrypoint for scraping, CRM snapshots, reconciliation, and queue inspection."""
 
 from __future__ import annotations
 
@@ -10,13 +10,43 @@ from typing import Any
 
 from bellhaven_sync.config import load_settings
 from bellhaven_sync.crm import MeridianCRMReadClient
+from bellhaven_sync.matching import ReconciliationEngine
 from bellhaven_sync.models import CRMAccount, CRMContact, WebsiteLocation
 from bellhaven_sync.scraper import BellhavenScraper
+from bellhaven_sync.storage import ReconciliationStore
 
 
 def _write_json(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def _load_snapshot_inputs(
+    snapshot_dir: Path,
+) -> tuple[list[WebsiteLocation], list[CRMAccount], list[CRMContact]]:
+    raw_locs = json.loads((snapshot_dir / "website_locations.json").read_text(encoding="utf-8"))
+    raw_accs = json.loads((snapshot_dir / "crm_accounts.json").read_text(encoding="utf-8"))
+    raw_cons = json.loads((snapshot_dir / "crm_contacts.json").read_text(encoding="utf-8"))
+
+    locations = [
+        WebsiteLocation(
+            name=item["name"],
+            slug=item["slug"],
+            address=item["address"],
+            city=item["city"],
+            state=item["state"],
+            zip=item["zip"],
+            care_offerings=tuple(item.get("care_offerings", ())),
+            administrator=item.get("administrator", ""),
+            phone=item.get("phone", ""),
+            url=item.get("url", ""),
+            discovered_from=tuple(item.get("discovered_from", ())),
+        )
+        for item in raw_locs
+    ]
+    accounts = [CRMAccount.from_api(item) for item in raw_accs]
+    contacts = [CRMContact.from_api(item) for item in raw_cons]
+    return locations, accounts, contacts
 
 
 def _print_scrape_summary(locations: list[WebsiteLocation]) -> None:
@@ -39,7 +69,10 @@ def _print_crm_summary(
         a for a in accounts if "Bellhaven Senior Living" in a.parent_name
     ]
     print(f"CRM token verified for: {me.get('candidate', 'unknown')}")
-    print(f"CRM accounts fetched: {len(accounts)} (parent/unparented={len(parent_accounts)}, Bellhaven children={len(bellhaven_children)})")
+    print(
+        f"CRM accounts fetched: {len(accounts)} "
+        f"(parent/unparented={len(parent_accounts)}, Bellhaven children={len(bellhaven_children)})"
+    )
     print(f"CRM contacts fetched: {len(contacts)}")
 
 
@@ -99,10 +132,62 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_reconcile(args: argparse.Namespace) -> int:
+    if args.from_snapshot:
+        settings = load_settings(require_token=False)
+        locations, accounts, contacts = _load_snapshot_inputs(Path(args.from_snapshot))
+    else:
+        settings = load_settings(require_token=True)
+        with BellhavenScraper(settings.website_url, timeout=settings.request_timeout) as scraper:
+            locations = scraper.scrape_all()
+        with MeridianCRMReadClient(
+            settings.api_base_url,
+            settings.api_token,
+            timeout=settings.request_timeout,
+        ) as crm:
+            accounts = crm.list_accounts()
+            contacts = crm.list_contacts()
+
+    db_path = Path(args.db) if args.db else settings.data_dir / "bellhaven_sync.db"
+    engine = ReconciliationEngine()
+    result = engine.reconcile(locations, accounts, contacts)
+    store = ReconciliationStore(db_path)
+    stats = store.record_reconciliation(result)
+
+    by_type = dict(sorted(Counter(p.proposal_type for p in result.proposals).items()))
+    print(
+        f"Reconciliation run #{stats['run_id']} complete (db={db_path}): "
+        f"website={stats['website_count']}, crm_accounts={stats['crm_accounts_count']}, "
+        f"clean_matches={stats['clean_matches']}"
+    )
+    print(
+        f"Proposals: created={stats['proposals_created']}, "
+        f"already_pending={stats['proposals_already_pending']}, "
+        f"skipped_decided={stats['proposals_skipped_decided']}"
+    )
+    print(f"Proposal breakdown: {by_type}")
+    return 0
+
+
+def cmd_queue(args: argparse.Namespace) -> int:
+    settings = load_settings(require_token=False)
+    db_path = Path(args.db) if args.db else settings.data_dir / "bellhaven_sync.db"
+    store = ReconciliationStore(db_path)
+    proposals = store.list_proposals(status=args.status)
+    print(f"Proposals (status={args.status}, count={len(proposals)}, db={db_path}):")
+    for p in proposals:
+        target = p["target_account_id"] or "NEW"
+        print(
+            f"  [{p['id']:2d}] {p['status']:8s} | {p['proposal_type']:16s} | "
+            f"{p['confidence']:6s} | {target:18s} | {p['title']}"
+        )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="bellhaven_sync",
-        description="Bellhaven Senior Living website scraper and Meridian CRM read-only CLI.",
+        description="Bellhaven Senior Living website scraper, reconciliation engine, and CRM CLI.",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -124,6 +209,36 @@ def build_parser() -> argparse.ArgumentParser:
         help="Target directory for snapshot JSON files (default: data/snapshots).",
     )
     p_snap.set_defaults(func=cmd_snapshot)
+
+    p_rec = subparsers.add_parser(
+        "reconcile",
+        help="Run matching & classification and store idempotent proposals in SQLite (no CRM writes).",
+    )
+    p_rec.add_argument(
+        "--from-snapshot",
+        help="Optional snapshot directory instead of live scraping/API calls.",
+    )
+    p_rec.add_argument(
+        "--db",
+        help="SQLite database path (default: data/bellhaven_sync.db).",
+    )
+    p_rec.set_defaults(func=cmd_reconcile)
+
+    p_queue = subparsers.add_parser(
+        "queue",
+        help="List proposals stored in the local reconciliation queue.",
+    )
+    p_queue.add_argument(
+        "--status",
+        default="pending",
+        choices=["pending", "approved", "rejected", "applied", "all"],
+        help="Filter proposals by status (default: pending).",
+    )
+    p_queue.add_argument(
+        "--db",
+        help="SQLite database path (default: data/bellhaven_sync.db).",
+    )
+    p_queue.set_defaults(func=cmd_queue)
 
     return parser
 
