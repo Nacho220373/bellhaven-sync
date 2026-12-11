@@ -47,6 +47,11 @@ def is_parent_account(account: CRMAccount) -> bool:
     )
 
 
+def is_superseded_account(account: CRMAccount) -> bool:
+    """Return True if an account was already retired as a duplicate or linked to a CHOW successor."""
+    return bool(account.duplicate_of_account.strip() or account.chow_current_account.strip())
+
+
 def _admin_matches(location: WebsiteLocation, contacts: list[CRMContact]) -> bool:
     web_admin = normalize_text(location.administrator)
     if not web_admin:
@@ -96,7 +101,9 @@ def find_location_matches(
     web_phone = normalize_phone(location.phone)
     web_tokens = _distinctive_tokens(location.name)
 
-    facility_accounts = [a for a in accounts if not is_parent_account(a)]
+    facility_accounts = [
+        a for a in accounts if not is_parent_account(a) and not is_superseded_account(a)
+    ]
     matches: list[tuple[CRMAccount, list[str]]] = []
     matched_ids: set[str] = set()
 

@@ -18,6 +18,7 @@ from bellhaven_sync.matching.normalizer import (
 from bellhaven_sync.matching.scorer import (
     find_location_matches,
     is_parent_account,
+    is_superseded_account,
     select_surviving_account,
 )
 from bellhaven_sync.models import (
@@ -425,6 +426,7 @@ class ReconciliationEngine:
                 orphan.parent_id != bellhaven_parent_id
                 or orphan.account_id in matched_account_ids
                 or orphan.status != "Active"
+                or is_superseded_account(orphan)
             ):
                 continue
 
