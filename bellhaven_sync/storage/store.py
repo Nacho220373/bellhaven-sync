@@ -263,6 +263,15 @@ class ReconciliationStore:
             ).fetchone()
         return dict(row) if row is not None else None
 
+    def list_runs(self, limit: int = 25) -> list[dict[str, Any]]:
+        """Return recent reconciliation runs ordered newest-first."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM sync_runs ORDER BY run_id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
     def set_decision(
         self,
         proposal_id: int,

@@ -1,4 +1,4 @@
-"""Command-line entrypoint for scraping, CRM snapshots, reconciliation, and queue inspection."""
+"""Command-line entrypoint for scraping, CRM snapshots, reconciliation, and the Review App."""
 
 from __future__ import annotations
 
@@ -9,10 +9,12 @@ from pathlib import Path
 from typing import Any
 
 from bellhaven_sync.config import load_settings
-from bellhaven_sync.crm import MeridianCRMReadClient
+from bellhaven_sync.crm import MeridianCRMReadClient, MeridianCRMWriteClient
 from bellhaven_sync.matching import ReconciliationEngine
 from bellhaven_sync.models import CRMAccount, CRMContact, WebsiteLocation
+from bellhaven_sync.review_app import create_app
 from bellhaven_sync.scraper import BellhavenScraper
+from bellhaven_sync.services import ApprovalService
 from bellhaven_sync.storage import ReconciliationStore
 
 
@@ -76,6 +78,21 @@ def _print_crm_summary(
     print(f"CRM contacts fetched: {len(contacts)}")
 
 
+def _run_live_reconcile(settings: Any, store: ReconciliationStore) -> dict[str, Any]:
+    with BellhavenScraper(settings.website_url, timeout=settings.request_timeout) as scraper:
+        locations = scraper.scrape_all()
+    with MeridianCRMReadClient(
+        settings.api_base_url,
+        settings.api_token,
+        timeout=settings.request_timeout,
+    ) as crm:
+        accounts = crm.list_accounts()
+        contacts = crm.list_contacts()
+
+    result = ReconciliationEngine().reconcile(locations, accounts, contacts)
+    return store.record_reconciliation(result)
+
+
 def cmd_scrape(args: argparse.Namespace) -> int:
     settings = load_settings(require_token=False)
     with BellhavenScraper(settings.website_url, timeout=settings.request_timeout) as scraper:
@@ -136,25 +153,18 @@ def cmd_reconcile(args: argparse.Namespace) -> int:
     if args.from_snapshot:
         settings = load_settings(require_token=False)
         locations, accounts, contacts = _load_snapshot_inputs(Path(args.from_snapshot))
+        db_path = Path(args.db) if args.db else settings.data_dir / "bellhaven_sync.db"
+        result = ReconciliationEngine().reconcile(locations, accounts, contacts)
+        store = ReconciliationStore(db_path)
+        stats = store.record_reconciliation(result)
+        by_type = dict(sorted(Counter(p.proposal_type for p in result.proposals).items()))
     else:
         settings = load_settings(require_token=True)
-        with BellhavenScraper(settings.website_url, timeout=settings.request_timeout) as scraper:
-            locations = scraper.scrape_all()
-        with MeridianCRMReadClient(
-            settings.api_base_url,
-            settings.api_token,
-            timeout=settings.request_timeout,
-        ) as crm:
-            accounts = crm.list_accounts()
-            contacts = crm.list_contacts()
+        db_path = Path(args.db) if args.db else settings.data_dir / "bellhaven_sync.db"
+        store = ReconciliationStore(db_path)
+        stats = _run_live_reconcile(settings, store)
+        by_type = dict(sorted(Counter(p["proposal_type"] for p in store.list_proposals("all")).items()))
 
-    db_path = Path(args.db) if args.db else settings.data_dir / "bellhaven_sync.db"
-    engine = ReconciliationEngine()
-    result = engine.reconcile(locations, accounts, contacts)
-    store = ReconciliationStore(db_path)
-    stats = store.record_reconciliation(result)
-
-    by_type = dict(sorted(Counter(p.proposal_type for p in result.proposals).items()))
     print(
         f"Reconciliation run #{stats['run_id']} complete (db={db_path}): "
         f"website={stats['website_count']}, crm_accounts={stats['crm_accounts_count']}, "
@@ -184,10 +194,38 @@ def cmd_queue(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_review(args: argparse.Namespace) -> int:
+    settings = load_settings(require_token=True)
+    db_path = Path(args.db) if args.db else settings.data_dir / "bellhaven_sync.db"
+    store = ReconciliationStore(db_path)
+
+    def writer_factory() -> MeridianCRMWriteClient:
+        return MeridianCRMWriteClient(
+            settings.api_base_url,
+            settings.api_token,
+            timeout=settings.request_timeout,
+        )
+
+    approval_service = ApprovalService(
+        store=store,
+        writer_factory=writer_factory,
+        sync_runner=lambda: _run_live_reconcile(settings, store),
+    )
+    crm_browser_base_url = f"{settings.website_url}/crm/{settings.api_token}/accounts"
+    app = create_app(
+        store=store,
+        approval_service=approval_service,
+        crm_browser_base_url=crm_browser_base_url,
+    )
+    print(f"Starting Bellhaven Review App at http://{args.host}:{args.port} (db={db_path})")
+    app.run(host=args.host, port=args.port, debug=False)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="bellhaven_sync",
-        description="Bellhaven Senior Living website scraper, reconciliation engine, and CRM CLI.",
+        description="Bellhaven Senior Living website scraper, reconciliation engine, and Review App CLI.",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -239,6 +277,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="SQLite database path (default: data/bellhaven_sync.db).",
     )
     p_queue.set_defaults(func=cmd_queue)
+
+    p_review = subparsers.add_parser(
+        "review",
+        help="Launch the local human-in-the-loop Review App web UI.",
+    )
+    p_review.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1).")
+    p_review.add_argument("--port", type=int, default=8000, help="Bind port (default: 8000).")
+    p_review.add_argument("--db", help="SQLite database path (default: data/bellhaven_sync.db).")
+    p_review.set_defaults(func=cmd_review)
 
     return parser
 

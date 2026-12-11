@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bellhaven CRM Review Desk</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232e5d50'/%3E%3Ctext x='50%25' y='56%25' text-anchor='middle' fill='%23c9a227' font-family='Arial' font-size='28' font-weight='bold'%3EBH%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-brand">
+      <div class="brand-badge">BH</div>
+      <div>
+        <h1>Bellhaven CRM Review Desk</h1>
+        <p class="subtitle">Step-by-step verification before anything changes in Meridian CRM</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button id="guide-btn" class="btn btn-secondary" type="button">How This Works</button>
+      <button id="sync-btn" class="btn btn-secondary" type="button">Refresh / Run Sync</button>
+      <a id="crm-link" class="btn btn-gold hidden" target="_blank" rel="noopener noreferrer">Open Meridian CRM ↗</a>
+    </div>
+  </header>
+
+  <main class="container">
+    <section id="guide-drawer" class="guide-drawer hidden" aria-label="Reviewer quick guide">
+      <div class="guide-header">
+        <strong>Welcome! Here is how your review works (3 simple rules)</strong>
+        <button id="guide-close" class="guide-close" type="button" aria-label="Close guide">×</button>
+      </div>
+      <div class="guide-grid">
+        <div class="guide-item">
+          <div class="guide-num">1</div>
+          <div>
+            <strong>Nothing changes without your approval</strong>
+            <p>Meridian CRM stays untouched until you click <em>Approve &amp; Save to CRM</em>. If you click <em>Reject &amp; Skip</em>, we save your choice so it will not reappear tomorrow.</p>
+          </div>
+        </div>
+        <div class="guide-item">
+          <div class="guide-num">2</div>
+          <div>
+            <strong>Billing protection rule (CHOW)</strong>
+            <p>If a facility moving under Bellhaven has both <strong>past revenue &gt; $0 and unpaid AR &gt; $0</strong>, we never change the old parent company. Instead, we open a new Bellhaven record and link them.</p>
+          </div>
+        </div>
+        <div class="guide-item">
+          <div class="guide-num">3</div>
+          <div>
+            <strong>Duplicates are retired, never deleted</strong>
+            <p>Meridian CRM has no delete button. Extra duplicate records are marked <em>Inactive</em> and linked to the surviving facility record.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <nav class="kpi-grid" aria-label="Review workspace views">
+      <button class="kpi-card active" data-kpi-tab="pending" type="button">
+        <div class="kpi-top">
+          <span class="kpi-label">Pending Review</span>
+          <span class="kpi-dot dot-amber"></span>
+        </div>
+        <strong id="kpi-pending" class="kpi-value">0</strong>
+        <span class="kpi-hint">Waiting for your decision</span>
+      </button>
+
+      <button class="kpi-card" data-kpi-tab="applied" type="button">
+        <div class="kpi-top">
+          <span class="kpi-label">Applied to CRM</span>
+          <span class="kpi-dot dot-green"></span>
+        </div>
+        <strong id="kpi-applied" class="kpi-value kpi-success">0</strong>
+        <span class="kpi-hint">Saved in Meridian CRM</span>
+      </button>
+
+      <button class="kpi-card" data-kpi-tab="rejected" type="button">
+        <div class="kpi-top">
+          <span class="kpi-label">Rejected</span>
+          <span class="kpi-dot dot-gray"></span>
+        </div>
+        <strong id="kpi-rejected" class="kpi-value kpi-muted">0</strong>
+        <span class="kpi-hint">Skipped without CRM changes</span>
+      </button>
+
+      <button class="kpi-card" data-kpi-tab="clean" type="button">
+        <div class="kpi-top">
+          <span class="kpi-label">Clean Matches</span>
+          <span class="kpi-dot dot-teal"></span>
+        </div>
+        <strong id="kpi-clean" class="kpi-value kpi-green">0</strong>
+        <span class="kpi-hint">Already accurate on both sides</span>
+      </button>
+
+      <button class="kpi-card" data-kpi-tab="audit" type="button">
+        <div class="kpi-top">
+          <span class="kpi-label">Activity Log</span>
+          <span class="kpi-dot dot-ink"></span>
+        </div>
+        <strong id="kpi-activity" class="kpi-value">0</strong>
+        <span class="kpi-hint">Decisions &amp; sync history</span>
+      </button>
+    </nav>
+
+    <section class="progress-strip" aria-label="Review progress">
+      <div class="progress-text">
+        <strong id="progress-label">Review Progress: 0 of 0 items decided</strong>
+        <span id="latest-run-info" class="run-meta"></span>
+      </div>
+      <div class="progress-track">
+        <div id="progress-fill" class="progress-fill" style="width: 0%"></div>
+      </div>
+    </section>
+
+    <div id="error-banner" class="alert-banner hidden" role="alert"></div>
+    <div id="success-banner" class="success-banner hidden" role="status">
+      <div id="success-banner-text"></div>
+      <div class="success-banner-actions">
+        <a id="success-crm-link" class="btn btn-primary btn-sm hidden" target="_blank" rel="noopener noreferrer">Verify in Meridian CRM ↗</a>
+        <button id="success-close" class="guide-close" type="button" aria-label="Dismiss notification">×</button>
+      </div>
+    </div>
+
+    <section id="filter-toolbar" class="toolbar">
+      <div class="view-title-wrap">
+        <h2 id="view-heading" class="view-heading">Pending Review</h2>
+        <span id="view-subheading" class="view-subheading">Follow Steps 1 → 2 → 3 for each facility</span>
+      </div>
+
+      <div class="filters">
+        <div id="category-dropdown" class="custom-select">
+          <button id="category-trigger" class="custom-select-trigger" type="button" aria-haspopup="listbox" aria-expanded="false">
+            <span class="select-left">
+              <span id="category-dot" class="cat-dot dot-all"></span>
+              <span id="category-label">All Change Categories</span>
+              <span id="category-count" class="count-pill">0</span>
+            </span>
+            <svg class="chevron-icon" width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M5 7.5L10 12.5L15 7.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+          <div id="category-menu" class="custom-select-menu hidden" role="listbox" aria-label="Filter by change category"></div>
+        </div>
+
+        <div class="search-wrap">
+          <svg class="search-icon" width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <circle cx="9" cy="9" r="6" stroke="currentColor" stroke-width="2"/>
+            <path d="M13.5 13.5L17 17" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+          <input id="search-input" type="search" placeholder="Search facility, city, or state..." aria-label="Search queue">
+        </div>
+      </div>
+    </section>
+
+    <section id="split-view" class="split-view">
+      <aside class="queue-panel">
+        <div class="panel-header">
+          <span id="queue-count">0 items</span>
+          <span class="run-meta">Click a facility to inspect</span>
+        </div>
+        <div id="queue-list" class="queue-list"></div>
+      </aside>
+
+      <section id="detail-panel" class="detail-panel">
+        <div class="empty-state">Select a facility on the left to start your step-by-step review.</div>
+      </section>
+    </section>
+
+    <section id="clean-view" class="clean-split hidden">
+      <aside class="queue-panel">
+        <div class="panel-header">
+          <span>Verified Clean Facilities</span>
+          <span id="clean-count" class="run-meta"></span>
+        </div>
+        <div id="clean-list" class="queue-list"></div>
+      </aside>
+      <section id="clean-detail-panel" class="detail-panel">
+        <div class="empty-state">Click any facility on the left to see why it matched cleanly and needs no CRM changes.</div>
+      </section>
+    </section>
+
+    <section id="audit-view" class="audit-view hidden">
+      <div class="audit-columns">
+        <div class="audit-card">
+          <div class="panel-header">
+            <span>Reviewer Decision History</span>
+            <div class="audit-head-right">
+              <span id="audit-decisions-count" class="run-meta"></span>
+              <a class="btn-export" href="/api/audit-log/export.csv" download="bellhaven-audit-log.csv">Export Audit CSV</a>
+            </div>
+          </div>
+          <div id="audit-decisions-list" class="audit-scroll"></div>
+        </div>
+        <div class="audit-card">
+          <div class="panel-header">
+            <span>Sync Pipeline Runs</span>
+            <span id="audit-runs-count" class="run-meta"></span>
+          </div>
+          <div id="audit-runs-list" class="audit-scroll"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden" role="status"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

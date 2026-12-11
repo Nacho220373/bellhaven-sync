@@ -1,5 +1,6 @@
-"""Meridian CRM client subpackage (read-only in Step 1)."""
+"""Meridian CRM client subpackage (separate read-only and controlled write clients)."""
 
 from bellhaven_sync.crm.client import MeridianCRMReadClient
+from bellhaven_sync.crm.writer import MeridianCRMWriteClient
 
-__all__ = ["MeridianCRMReadClient"]
+__all__ = ["MeridianCRMReadClient", "MeridianCRMWriteClient"]

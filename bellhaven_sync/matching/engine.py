@@ -125,6 +125,8 @@ class ReconciliationEngine:
         near_misses: list[dict[str, Any]],
     ) -> ProposalDraft:
         primary_care, _ = map_care_offerings_to_crm(location.care_offerings)
+        offerings_text = ", ".join(location.care_offerings)
+        admin_text = f" Website Administrator: {location.administrator}." if location.administrator else ""
         create_payload = {
             "name": location.name,
             "parent_id": bellhaven_parent_id,
@@ -135,7 +137,10 @@ class ReconciliationEngine:
             "care_type": primary_care,
             "status": "Active",
             "phone": location.phone,
-            "note": f"Created from Bellhaven website listing ({location.url}).",
+            "note": (
+                f"Created from Bellhaven website listing ({location.url}). "
+                f"Care offerings: {offerings_text}.{admin_text}"
+            ),
         }
         return ProposalDraft(
             dedupe_key=f"create:{location.slug}",
@@ -173,6 +178,16 @@ class ReconciliationEngine:
         for loser in losers:
             loser_contacts = contacts_by_account.get(loser.account_id, [])
             active_loser_contacts = [c for c in loser_contacts if c.is_active]
+            reassign_contacts = [
+                {
+                    "contact_id": c.contact_id,
+                    "name": c.name,
+                    "title": c.title,
+                    "from_account_id": loser.account_id,
+                    "to_account_id": survivor.account_id,
+                }
+                for c in active_loser_contacts
+            ]
             warnings: list[str] = []
             if loser.lifetime_revenue > 0 or loser.outstanding_ar > 0:
                 warnings.append(
@@ -181,7 +196,7 @@ class ReconciliationEngine:
             if active_loser_contacts:
                 names = ", ".join(f"{c.name} ({c.title})" for c in active_loser_contacts)
                 warnings.append(
-                    f"Losing account has {len(active_loser_contacts)} active contact(s) not auto-moved: {names}."
+                    f"Active contact(s) will be reassigned to surviving account {survivor.account_id}: {names}."
                 )
 
             note_parts = [
@@ -196,6 +211,13 @@ class ReconciliationEngine:
                 "status": "Inactive",
                 "note": " ".join(note_parts),
             }
+            proposed_action: dict[str, Any] = {
+                "operation": "patch_account",
+                "account_id": loser.account_id,
+                "patch_payload": patch_payload,
+            }
+            if reassign_contacts:
+                proposed_action["reassign_contacts"] = reassign_contacts
             proposals.append(
                 ProposalDraft(
                     dedupe_key=f"duplicate:{loser.account_id}:{survivor.account_id}",
@@ -209,11 +231,7 @@ class ReconciliationEngine:
                     target_account_id=loser.account_id,
                     related_account_id=survivor.account_id,
                     website_slug=location.slug,
-                    proposed_action={
-                        "operation": "patch_account",
-                        "account_id": loser.account_id,
-                        "patch_payload": patch_payload,
-                    },
+                    proposed_action=proposed_action,
                     evidence={
                         "website_location": _location_snapshot(location),
                         "losing_account": _account_snapshot(loser, loser_contacts),
@@ -239,6 +257,8 @@ class ReconciliationEngine:
         if account.parent_id != bellhaven_parent_id:
             if requires_chow(account):
                 primary_care, _ = map_care_offerings_to_crm(location.care_offerings)
+                offerings_text = ", ".join(location.care_offerings)
+                admin_text = f" Website Administrator: {location.administrator}." if location.administrator else ""
                 create_payload = {
                     "name": location.name,
                     "parent_id": bellhaven_parent_id,
@@ -251,7 +271,8 @@ class ReconciliationEngine:
                     "phone": location.phone,
                     "note": (
                         f"CHOW successor created under Bellhaven Senior Living from website ({location.url}). "
-                        f"Prior account {account.account_id} preserved under {account.parent_name or 'prior parent'}."
+                        f"Prior account {account.account_id} preserved under {account.parent_name or 'prior parent'}. "
+                        f"Care offerings: {offerings_text}.{admin_text}"
                     ),
                 }
                 old_account_patch = {
@@ -295,10 +316,15 @@ class ReconciliationEngine:
 
             # Direct re-parent allowed when revenue == 0 or AR == 0.
             reparent_patch = {"parent_id": bellhaven_parent_id, **patch_diffs}
+            offerings_extra = (
+                f" Website care offerings: {', '.join(location.care_offerings)}."
+                if len(location.care_offerings) > 1
+                else ""
+            )
             reparent_patch["note"] = (
                 f"Re-parented from {account.parent_name or 'NONE'} to Bellhaven Senior Living "
                 f"(lifetime_revenue={account.lifetime_revenue}, outstanding_ar={account.outstanding_ar}; "
-                "CHOW split not required)."
+                f"CHOW split not required).{offerings_extra}"
             )
             reasons = [
                 f"Wrong parent_id: CRM={account.parent_name or 'NONE'} ({account.parent_id or 'NONE'}) "
